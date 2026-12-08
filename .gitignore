@@ -1,0 +1,16 @@
+.DS_Store
+__pycache__/
+*.pyc
+*.log
+.prepare.lock
+.playback/
+Inbox/
+Ready/
+hls/
+/Stromberg-*
+/TV-Streaming-Anleitung.md
+/server.py
+/server_mkv.py
+/server_stereo.py
+/server_tv.py
+/tv.html

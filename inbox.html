@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Inbox · Webplayer</title>
+  <style>
+    :root { color-scheme: dark; font: 16px/1.45 -apple-system, BlinkMacSystemFont, sans-serif; background: #111820; color: #f3f5f7; }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body { margin: 0; }
+    main { max-width: 1040px; margin: auto; padding: 36px 24px 56px; }
+    header, .queue-header, .row, .address, .drop { display: flex; gap: 14px; align-items: center; justify-content: space-between; }
+    header { flex-wrap: wrap; }
+    h1 { margin: 0; font-size: 2.2rem; letter-spacing: -.025em; }
+    h2, p { margin: 0; }
+    h2 { font-size: 1.2rem; }
+    .address, .drop, .queue { background: #192430; border: 1px solid #405465; border-radius: 12px; }
+    .address { padding: 8px 10px 8px 14px; flex-wrap: wrap; }
+    .address code { color: #9de2ed; font-size: .94rem; }
+    .drop { margin: 24px 0; padding: 22px; border-style: dashed; flex-wrap: wrap; }
+    .drop.active { border-color: #9de2ed; background: #223c43; }
+    .drop p, .meta, .status, .empty { color: #afbfcb; }
+    button, select, .button { border: 1px solid #536879; border-radius: 8px; padding: 8px 12px; color: inherit; background: #263748; font: inherit; }
+    button, .button { cursor: pointer; }
+    :focus-visible { outline: 3px solid #9de2ed; outline-offset: 3px; }
+    button:disabled { opacity: .5; cursor: default; }
+    .primary { background: #9de2ed; color: #101820; border-color: #9de2ed; font-weight: 700; }
+    .queue-header { padding: 16px 20px; flex-wrap: wrap; }
+    .row { padding: 13px 20px; border-top: 1px solid #405465; }
+    .filename { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+    .filename label { font-weight: 650; cursor: pointer; }
+    .status { width: 195px; font-size: .9rem; }
+    .meta { font-size: .85rem; }
+    .status progress { display: block; width: 100%; margin: 4px 0; accent-color: #9de2ed; }
+    .empty { padding: 20px; border-top: 1px solid #405465; }
+    #notice { margin: 10px 0; }
+    a { color: #9de2ed; }
+    @media (max-width: 650px) { .row { flex-wrap: wrap; } .filename { flex-basis: 80%; } .status { flex: 1; } }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Inbox</h1>
+    <div class="address"><span>TV-Adresse</span> <code id="tv-address">…</code> <button id="copy" disabled>Kopieren</button></div>
+  </header>
+  <section class="drop" id="drop-area">
+    <p>Videos hierher ziehen oder in den Ordner <strong>Inbox</strong> legen.</p>
+    <button id="pick">Dateien auswählen</button>
+    <input id="files" type="file" multiple accept="video/*,.mkv,.avi,.mov,.mpg,.ts,.m4v,.webm" hidden>
+  </section>
+  <p id="notice" role="status" hidden></p>
+  <section class="queue" aria-labelledby="queue-title">
+    <div class="queue-header">
+      <h2 id="queue-title">Dateien vorbereiten</h2>
+      <button class="primary" id="queue" disabled>Auswahl starten</button>
+    </div>
+    <div id="rows"></div>
+    <p class="empty" id="empty" hidden>Inbox ist leer.</p>
+  </section>
+  <p style="margin-top:16px"><a href="/">Zur Videothek</a></p>
+</main>
+<template id="file-row">
+  <div class="row">
+    <input type="checkbox" class="selected">
+    <div class="filename"><label></label><div class="meta"></div></div>
+    <select aria-label="Qualität">
+      <option value="720p">Bis 720p</option>
+      <option value="1080p">Bis 1080p</option>
+      <option value="4K">Original bis 4K</option>
+      <option value="copy">Schnellimport</option>
+    </select>
+    <div class="status"><span></span><progress max="100" hidden></progress></div>
+  </div>
+</template>
+<script>
+const find = id => document.getElementById(id);
+const rows = new Map();
+const labels = {'720p': '720p', '1080p': '1080p', '4K': 'bis 4K', copy: 'Schnellimport'};
+let nextRow = 0;
+let uploadRunning = false;
+let submitting = false;
+
+function notice(text) {
+  find('notice').textContent = text;
+  find('notice').hidden = !text;
+}
+function clock(seconds) {
+  const minutes = Math.floor(seconds / 60);
+  const rest = String(Math.floor(seconds % 60)).padStart(2, '0');
+  return minutes + ':' + rest;
+}
+function busy(file) {
+  return file.job && (file.job.status === 'queued' || file.job.status === 'running');
+}
+function updateButton() {
+  find('queue').disabled = submitting || !Array.from(rows.values()).some(row => row.check.checked && !row.check.disabled);
+}
+function makeRow(file) {
+  const node = find('file-row').content.firstElementChild.cloneNode(true);
+  const check = node.querySelector('input');
+  const label = node.querySelector('label');
+  const quality = node.querySelector('select');
+  check.id = 'file-' + nextRow++;
+  label.htmlFor = check.id;
+  label.textContent = file.name;
+  quality.setAttribute('aria-label', 'Qualität für ' + file.name);
+  quality.querySelector('[value="copy"]').disabled = !file.fast;
+  quality.value = file.prepared || (file.fast ? 'copy' : '4K');
+  if (!quality.value || quality.selectedOptions[0].disabled) quality.value = '4K';
+  check.onchange = updateButton;
+  find('rows').append(node);
+  return {node, check, quality};
+}
+function updateFiles(files) {
+  const names = new Set(files.map(file => file.name));
+  rows.forEach((row, name) => {
+    if (!names.has(name)) { row.node.remove(); rows.delete(name); }
+  });
+  files.forEach(file => {
+    const row = rows.get(file.name) || makeRow(file);
+    rows.set(file.name, row);
+    const active = Boolean(busy(file));
+    row.check.disabled = row.quality.disabled = active;
+    if (active) {
+      row.check.checked = false;
+      row.quality.value = file.job.quality;
+    }
+    row.quality.querySelector('[value="copy"]').disabled = !file.fast;
+    if (!active && row.quality.value === 'copy' && !file.fast) row.quality.value = '4K';
+    const meta = [file.duration ? clock(file.duration) : '', (file.size / 1024**2).toFixed(0) + ' MB'];
+    row.node.querySelector('.meta').textContent = meta.filter(Boolean).join(' · ');
+    const status = row.node.querySelector('.status span');
+    const progress = row.node.querySelector('progress');
+    progress.hidden = !file.job || file.job.status !== 'running';
+    if (!progress.hidden) {
+      if (file.job.progress === null) progress.removeAttribute('value');
+      else progress.value = file.job.progress;
+    }
+    if (!file.job || file.job.status === 'ready') {
+      status.textContent = file.prepared ? 'Fertig · ' + labels[file.prepared] : 'Bereit zum Vorbereiten';
+    } else if (file.job.status === 'queued') {
+      status.textContent = 'In Warteschlange';
+    } else if (file.job.status === 'running') {
+      const percent = file.job.progress === null ? '' : file.job.progress + ' % · ';
+      status.textContent = percent + (file.job.eta === null ? 'Wird vorbereitet' : 'noch ca. ' + clock(file.job.eta));
+    } else {
+      status.textContent = file.job.error;
+    }
+  });
+  find('empty').hidden = files.length > 0;
+  updateButton();
+}
+async function refresh() {
+  const response = await fetch('/inbox/state');
+  if (!response.ok) throw new Error('Inbox ist gerade nicht erreichbar.');
+  const state = await response.json();
+  find('tv-address').textContent = state.tvUrl;
+  find('copy').disabled = !state.tvUrl || state.tvUrl.includes('<');
+  updateFiles(state.files);
+  return state.files.some(busy);
+}
+async function poll() {
+  let delay = 3000;
+  try { if (await refresh()) delay = 1000; }
+  catch (error) { notice(error.message); }
+  setTimeout(poll, delay);
+}
+find('copy').onclick = async () => {
+  const address = find('tv-address').textContent;
+  try {
+    await navigator.clipboard.writeText(address);
+    notice('TV-Adresse kopiert.');
+  } catch (error) {
+    window.prompt('TV-Adresse kopieren', address);
+  }
+};
+find('queue').onclick = async () => {
+  const jobs = [];
+  rows.forEach((row, name) => {
+    if (row.check.checked && !row.check.disabled) jobs.push({name, quality: row.quality.value});
+  });
+  if (!jobs.length) return;
+  submitting = true;
+  updateButton();
+  try {
+    const response = await fetch('/inbox/queue', {
+      method: 'POST', headers: {'Content-Type': 'application/json', 'X-Webplayer-Request': '1'},
+      body: JSON.stringify(jobs)
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error);
+    jobs.forEach(job => { const row = rows.get(job.name); if (row) row.check.checked = false; });
+    notice('');
+    await refresh();
+  } catch (error) { notice(error.message); }
+  finally { submitting = false; updateButton(); }
+};
+function upload(file) {
+  return new Promise((resolve, reject) => {
+    const request = new XMLHttpRequest();
+    request.open('POST', '/inbox/upload?name=' + encodeURIComponent(file.name));
+    request.setRequestHeader('X-Webplayer-Request', '1');
+    request.upload.onprogress = event => {
+      if (event.lengthComputable) notice('Lade ' + file.name + ' hoch · ' + Math.round(100 * event.loaded / event.total) + ' %');
+    };
+    request.onload = () => {
+      if (request.status === 200) resolve();
+      else {
+        let message = 'Upload fehlgeschlagen.';
+        try { message = JSON.parse(request.responseText).error || message; } catch (error) {}
+        reject(new Error(message));
+      }
+    };
+    request.onerror = () => reject(new Error('Upload unterbrochen.'));
+    request.send(file);
+  });
+}
+async function uploadFiles(files) {
+  if (uploadRunning || !files.length) return;
+  uploadRunning = true;
+  find('pick').disabled = true;
+  const errors = [];
+  for (const file of files) {
+    try { await upload(file); }
+    catch (error) { errors.push(file.name + ' — ' + error.message); }
+  }
+  find('files').value = '';
+  find('pick').disabled = false;
+  uploadRunning = false;
+  notice(errors.length ? errors.join(' · ') : 'Dateien liegen in Inbox.');
+  try { await refresh(); } catch (error) { notice(error.message); }
+}
+find('pick').onclick = () => find('files').click();
+find('files').onchange = () => uploadFiles(Array.from(find('files').files));
+const drop = find('drop-area');
+drop.ondragover = event => { event.preventDefault(); drop.classList.add('active'); };
+drop.ondragleave = () => drop.classList.remove('active');
+drop.ondrop = event => {
+  event.preventDefault();
+  drop.classList.remove('active');
+  uploadFiles(Array.from(event.dataTransfer.files));
+};
+poll();
+</script>
+</body>
+</html>

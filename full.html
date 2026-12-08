@@ -1,0 +1,452 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Webplayer</title>
+  <style>
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body { margin: 0; background: #111820; color: #f3f5f7; font: 22px/1.45 Arial, sans-serif; }
+    main { max-width: 1000px; margin: auto; padding: 32px 28px 56px; }
+    h1 { margin: 0 0 26px; font-size: 40px; }
+    h2 { margin: 0 0 16px; font-size: 26px; }
+    p { margin: 14px 0; }
+    section + section { margin-top: 40px; }
+    ul { list-style: none; padding: 0; margin: 0; }
+    li + li { margin-top: 10px; }
+    a, button {
+      border: 2px solid #536474; border-radius: 8px; background: #223141;
+      color: inherit; text-decoration: none; font: inherit; padding: 12px 16px;
+      overflow-wrap: break-word;
+    }
+    li a { display: flex; align-items: center; justify-content: space-between; gap: 18px; }
+    li a small { white-space: nowrap; font-size: .75em; opacity: .85; }
+    a[aria-current="true"] { border-color: #9acedf; }
+    a:focus, button:focus, a:hover, button:hover {
+      outline: 3px solid #99e0ec; color: #10191d; background: #99e0ec;
+    }
+    video { display: block; width: 100%; max-height: 60vh; background: #000; }
+    .video-stage { position: relative; }
+    #picture-toggle {
+      position: absolute; top: 0; right: 0; bottom: 60px; left: 0;
+      width: 100%; padding: 0; border: 0; background: transparent; outline: none; cursor: pointer;
+    }
+    #captions {
+      position: absolute; left: 7%; right: 7%; bottom: 62px; pointer-events: none;
+      text-align: center; font-size: clamp(18px, 3.2vw, 36px); line-height: 1.4;
+    }
+    #captions span {
+      padding: .08em .3em; background: rgba(0, 0, 0, .85); white-space: pre-line;
+      overflow-wrap: anywhere; box-decoration-break: clone; -webkit-box-decoration-break: clone;
+    }
+    .actions { margin-top: 14px; }
+    .actions a, .actions button { display: inline-block; margin: 0 8px 8px 0; }
+    #playback-time { display: none; font-variant-numeric: tabular-nums; }
+    #status:empty, #sync-status:empty { display: none; }
+    #sync-panel {
+      padding: 16px; border: 1px solid #536474; border-radius: 8px; background: #1a2531;
+      font-size: 18px;
+    }
+    #sync-panel fieldset { border: 1px solid #536474; border-radius: 6px; margin: 8px 0; }
+    #sync-panel button { margin: 4px; padding: 8px 12px; }
+    #sync-panel button:disabled { opacity: .5; }
+    #subtitle-file { max-width: 100%; margin: 6px 0; font: inherit; }
+    .offset { display: inline-block; min-width: 6em; text-align: center; font-variant-numeric: tabular-nums; }
+    #player.is-fullscreen { position: relative; width: 100%; height: 100%; background: #000; }
+    #player.is-fullscreen h2, #player.is-fullscreen .actions a { display: none; }
+    #player.is-fullscreen .video-stage { height: 100%; }
+    #player.is-fullscreen video { height: 100%; max-height: none; object-fit: contain; }
+    #player.is-fullscreen #picture-toggle { bottom: 0; }
+    #player.is-fullscreen #captions { bottom: 7%; }
+    #player.is-fullscreen.show-controls #captions { bottom: 96px; }
+    #player.is-fullscreen .actions, #player.is-fullscreen #status {
+      position: absolute; left: 0; right: 0; margin: 0; padding: 14px 28px;
+      background: rgba(17, 24, 32, .9); z-index: 1;
+    }
+    #player.is-fullscreen .actions { bottom: 0; visibility: hidden; }
+    #player.is-fullscreen.show-controls .actions { visibility: visible; }
+    #player.is-fullscreen #playback-time { display: inline-block; }
+    #player.is-fullscreen #status { top: 0; }
+    #player.is-fullscreen #sync-panel {
+      position: absolute; right: 24px; top: 24px; z-index: 2;
+      width: min(660px, calc(100% - 48px)); max-height: calc(100% - 122px); overflow: auto;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Webplayer</h1>
+    $player
+    <section aria-labelledby="library-title">
+      <h2 id="library-title">Videos</h2>
+      $library
+    </section>
+  </main>
+  <template id="sync-settings">
+    <div id="sync-panel" hidden>
+      <fieldset>
+        <legend>Untertitel</legend>
+        <label for="subtitle-file">SRT- oder VTT-Datei hochladen</label>
+        <input id="subtitle-file" type="file" accept=".srt,.vtt,text/vtt,application/x-subrip">
+        <div>
+          <button id="subtitle-toggle" type="button" disabled>Untertitel ausblenden</button>
+          <button id="subtitle-earlier" type="button" disabled>Früher</button>
+          <output id="subtitle-offset" class="offset" aria-live="polite">0,00 s</output>
+          <button id="subtitle-later" type="button" disabled>Später</button>
+          <button id="subtitle-reset" type="button" disabled>Zurücksetzen</button>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>Ton</legend>
+        <button id="audio-earlier" type="button">Früher</button>
+        <output id="audio-offset" class="offset" aria-live="polite">0,00 s</output>
+        <button id="audio-later" type="button">Später</button>
+        <button id="audio-reset" type="button">Zurücksetzen</button>
+        <button id="audio-apply" type="button" disabled>Tonversatz anwenden</button>
+      </fieldset>
+      <p id="sync-status" role="status"></p>
+      <button id="sync-close" type="button">Schließen</button>
+    </div>
+  </template>
+  <script>
+    var video = document.getElementById('video');
+    if (video) {
+      var player = document.getElementById('player');
+      var actions = player.querySelector('.actions');
+      var playButton = document.getElementById('play');
+      var statusText = document.getElementById('status');
+      var requestFullscreen = player.requestFullscreen || player.webkitRequestFullscreen;
+      var exitFullscreen = document.exitFullscreen || document.webkitExitFullscreen;
+      var hideControls;
+      var pictureToggle = document.getElementById('picture-toggle');
+      var originalSource = video.getAttribute('data-original-src') || video.getAttribute('src');
+      var startPosition = Number(video.getAttribute('data-position')) || 0;
+      var watched = false;
+      var lastSave = 0;
+
+      function saveWatch(changes, keepalive) {
+        if (!video.hasAttribute('data-original-src') || !window.fetch) return;
+        window.fetch('/watch-state?video=' + encodeURIComponent(originalSource), {
+          method: 'POST', keepalive: Boolean(keepalive),
+          headers: {'Content-Type': 'application/json', 'X-Webplayer-Request': '1'},
+          body: JSON.stringify(changes)
+        }).catch(function () {});
+      }
+      function savePosition(force, keepalive) {
+        if (!watched || startPosition || video.readyState < 1 || (!force && Date.now() - lastSave < 10000)) return;
+        lastSave = Date.now();
+        saveWatch({position: video.ended ? 0 : video.currentTime}, keepalive);
+      }
+      if (startPosition) {
+        video.addEventListener('loadedmetadata', function () {
+          video.currentTime = Math.min(startPosition, video.duration);
+          startPosition = 0;
+        }, {once: true});
+      }
+      video.addEventListener('playing', function () { watched = true; });
+      video.addEventListener('timeupdate', function () { if (!video.paused) savePosition(false); });
+      video.addEventListener('pause', function () { savePosition(true); });
+      video.addEventListener('seeked', function () { savePosition(true); });
+      video.addEventListener('ended', function () { savePosition(true); });
+      window.addEventListener('pagehide', function () { savePosition(true, true); });
+
+      actions.querySelector('a').insertAdjacentHTML('beforebegin',
+        '<button id="seek-back" type="button" aria-label="15 Sekunden zurück">−15 s</button>' +
+        '<button id="seek-forward" type="button" aria-label="15 Sekunden vor">+15 s</button>' +
+        '<button id="sync-open" type="button" aria-expanded="false" aria-controls="sync-panel">Synchronisieren</button>' +
+        (requestFullscreen && exitFullscreen ?
+          '<button id="fullscreen" type="button">Vollbild</button><span id="playback-time"></span>' : ''));
+      var fullscreenButton = document.getElementById('fullscreen');
+      var playbackTime = document.getElementById('playback-time');
+      var syncButton = document.getElementById('sync-open');
+      player.insertBefore(document.getElementById('sync-settings').content.cloneNode(true), statusText);
+      var syncPanel = document.getElementById('sync-panel');
+      video.tabIndex = 0;
+
+      function report(message) {
+        statusText.textContent = message;
+      }
+      function showControls() {
+        if (!player.classList.contains('is-fullscreen')) return;
+        player.classList.add('show-controls');
+        window.clearTimeout(hideControls);
+        if (!video.paused && syncPanel.hidden && !actions.contains(document.activeElement)) {
+          hideControls = window.setTimeout(function () {
+            player.classList.remove('show-controls');
+          }, 3000);
+        }
+      }
+      function seek(seconds) {
+        if (!isFinite(video.duration) || video.duration <= 0) return;
+        video.currentTime = Math.min(video.duration, Math.max(0, video.currentTime + seconds));
+        showControls();
+      }
+      function startPlayback() {
+        try {
+          var playback = video.play();
+          if (playback && playback.catch) {
+            playback.catch(function () {
+              report('Wiedergabe konnte nicht starten. Versuche „Video direkt öffnen“.');
+            });
+          }
+        } catch (error) {
+          report('Wiedergabe konnte nicht starten.');
+        }
+      }
+      function togglePlayback() {
+        if (video.paused) startPlayback();
+        else video.pause();
+      }
+      function updatePlayback() {
+        playButton.textContent = video.paused ? 'Wiedergabe starten' : 'Pause';
+        if (pictureToggle) pictureToggle.setAttribute('aria-label', playButton.textContent);
+        showControls();
+      }
+      function formatTime(seconds) {
+        var minutes = Math.floor(seconds / 60);
+        var remainder = Math.floor(seconds % 60);
+        return minutes + ':' + (remainder < 10 ? '0' : '') + remainder;
+      }
+      function updateTime() {
+        if (playbackTime && isFinite(video.duration)) {
+          playbackTime.textContent = formatTime(video.currentTime) + ' / ' + formatTime(video.duration);
+        }
+      }
+      playButton.onclick = function () {
+        video.focus();
+        togglePlayback();
+      };
+      if (pictureToggle) {
+        pictureToggle.hidden = false;
+        pictureToggle.onclick = playButton.onclick;
+      }
+      document.getElementById('seek-back').onclick = function () { seek(-15); };
+      document.getElementById('seek-forward').onclick = function () { seek(15); };
+      function showSync(open) {
+        syncPanel.hidden = !open;
+        syncButton.setAttribute('aria-expanded', String(open));
+        if (open) document.getElementById('subtitle-file').focus();
+        else syncButton.focus();
+        showControls();
+      }
+      syncButton.onclick = function () { showSync(syncPanel.hidden); };
+      document.getElementById('sync-close').onclick = function () { showSync(false); };
+
+      window.addEventListener('keydown', function (event) {
+        var target = document.activeElement;
+        if (target !== video && target !== document.body && target !== document.documentElement) return;
+        showControls();
+        var left = event.key === 'ArrowLeft' || event.keyCode === 37;
+        var right = event.key === 'ArrowRight' || event.keyCode === 39;
+        var fullscreen = player.classList.contains('is-fullscreen');
+        var toggle = fullscreen && (event.key === 'Enter' || event.key === ' ' || event.keyCode === 13);
+        if (!toggle && (!(left || right) || !isFinite(video.duration) || video.duration <= 0)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.repeat) return;
+        if (toggle) togglePlayback();
+        else seek(left ? -15 : 15);
+      }, true);
+
+      if (fullscreenButton) {
+        video.setAttribute('controlslist', 'nofullscreen');
+        function fullscreenChanged() {
+          var fullscreen = (document.fullscreenElement || document.webkitFullscreenElement) === player;
+          player.classList.toggle('is-fullscreen', fullscreen);
+          video.controls = !fullscreen;
+          fullscreenButton.textContent = fullscreen ? 'Vollbild verlassen' : 'Vollbild';
+          if (fullscreen) {
+            video.focus();
+            showControls();
+          } else {
+            window.clearTimeout(hideControls);
+            player.classList.remove('show-controls');
+          }
+        }
+        document.addEventListener('fullscreenchange', fullscreenChanged);
+        document.addEventListener('webkitfullscreenchange', fullscreenChanged);
+        fullscreenButton.onclick = function () {
+          try {
+            var result = player.classList.contains('is-fullscreen') ?
+              exitFullscreen.call(document) : requestFullscreen.call(player);
+            if (result && result.catch) result.catch(function () { report('Vollbild ist gerade nicht verfügbar.'); });
+          } catch (error) {
+            report('Vollbild ist gerade nicht verfügbar.');
+          }
+        };
+        player.addEventListener('mousemove', showControls);
+        actions.addEventListener('focusin', showControls);
+      }
+      video.addEventListener('play', updatePlayback);
+      video.addEventListener('pause', updatePlayback);
+      video.addEventListener('ended', updatePlayback);
+      video.addEventListener('loadedmetadata', updateTime);
+      video.addEventListener('timeupdate', updateTime);
+      video.addEventListener('playing', function () { report(''); });
+      video.addEventListener('error', function () {
+        report('Das Video konnte nicht geladen werden.');
+      });
+      if (pictureToggle) installSyncControls();
+      else syncButton.hidden = true;
+
+      function installSyncControls() {
+        var source = originalSource;
+        var query = '?video=' + encodeURIComponent(source);
+        var subtitleFile = document.getElementById('subtitle-file');
+        var subtitleToggle = document.getElementById('subtitle-toggle');
+        var subtitleStatus = document.getElementById('subtitle-offset');
+        var audioStatus = document.getElementById('audio-offset');
+        var audioApply = document.getElementById('audio-apply');
+        var syncStatus = document.getElementById('sync-status');
+        var captions = document.getElementById('captions');
+        var captionText = captions.querySelector('span');
+        var cues = [];
+        var subtitlesEnabled = true;
+        var subtitleOffset = Number(video.getAttribute('data-subtitle-offset')) || 0;
+        var audioOffset = Number(video.getAttribute('data-audio-offset')) || 0;
+        var appliedAudio = Number(video.getAttribute('data-audio-applied')) || 0;
+        var audioBusy = false;
+        var offsetLimit = 30000;
+
+        function request(method, url, body, done) {
+          var xhr = new XMLHttpRequest();
+          xhr.open(method, url, true);
+          if (method === 'POST') xhr.setRequestHeader('X-Webplayer-Request', '1');
+          xhr.onload = function () {
+            var data;
+            try { data = JSON.parse(xhr.responseText); }
+            catch (error) { done('Bitte den Webplayer auf dem Mac neu starten.'); return; }
+            if (xhr.status >= 200 && xhr.status < 300) done(null, data);
+            else done(data.error || 'Das hat nicht geklappt.');
+          };
+          xhr.onerror = function () { done('Der Mac ist gerade nicht erreichbar.'); };
+          xhr.send(body);
+        }
+        function offsetText(milliseconds) {
+          var sign = milliseconds > 0 ? '+' : milliseconds < 0 ? '−' : '';
+          return sign + (Math.abs(milliseconds) / 1000).toFixed(2).replace('.', ',') + ' s';
+        }
+        function changeOffset(current, delta) {
+          return delta === 0 ? 0 : Math.max(-offsetLimit, Math.min(offsetLimit, current + delta));
+        }
+        function updateCaptions() {
+          var matching = [];
+          var timestamp = video.currentTime - subtitleOffset / 1000;
+          if (subtitlesEnabled) {
+            for (var index = 0; index < cues.length && cues[index][0] <= timestamp; index++) {
+              if (timestamp < cues[index][1]) matching.push(cues[index][2]);
+            }
+          }
+          var text = matching.join('\n');
+          if (captionText.textContent !== text) captionText.textContent = text;
+          captions.hidden = !text;
+        }
+        function setSubtitles(data) {
+          cues = data;
+          subtitlesEnabled = true;
+          subtitleStatus.textContent = offsetText(subtitleOffset);
+          subtitleToggle.textContent = 'Untertitel ausblenden';
+          ['subtitle-toggle', 'subtitle-earlier', 'subtitle-later', 'subtitle-reset'].forEach(function (id) {
+            document.getElementById(id).disabled = !cues.length;
+          });
+          updateCaptions();
+        }
+        request('GET', '/subtitles' + query, null, function (error, data) {
+          if (!error && !subtitleFile.disabled) setSubtitles(data);
+        });
+        subtitleFile.onchange = function () {
+          var file = subtitleFile.files[0];
+          if (!file) return;
+          if (!/\.(srt|vtt)/i.test(file.name.slice(-4)) || file.size > 1048576) {
+            syncStatus.textContent = 'Wähle eine SRT- oder VTT-Datei mit höchstens 1 MB.';
+            subtitleFile.value = '';
+            return;
+          }
+          subtitleFile.disabled = true;
+          request('POST', '/subtitles' + query, file, function (error, data) {
+            subtitleFile.disabled = false;
+            subtitleFile.value = '';
+            if (!error) {
+              subtitleOffset = 0;
+              saveWatch({subtitle: 0});
+              setSubtitles(data);
+            }
+            syncStatus.textContent = error || 'Untertitel gespeichert.';
+          });
+        };
+        subtitleToggle.onclick = function () {
+          subtitlesEnabled = !subtitlesEnabled;
+          subtitleToggle.textContent = subtitlesEnabled ? 'Untertitel ausblenden' : 'Untertitel anzeigen';
+          updateCaptions();
+        };
+        video.addEventListener('timeupdate', updateCaptions);
+        video.addEventListener('seeked', updateCaptions);
+
+        function setAudioBusy(busy) {
+          audioBusy = busy;
+          ['audio-earlier', 'audio-later', 'audio-reset'].forEach(function (id) {
+            document.getElementById(id).disabled = busy;
+          });
+          audioApply.disabled = busy || appliedAudio === audioOffset;
+        }
+        function assignAudio(url) {
+          var position = video.currentTime;
+          var playing = !video.paused && !video.ended;
+          function cleanup() {
+            video.removeEventListener('loadedmetadata', loaded);
+            video.removeEventListener('error', failed);
+            setAudioBusy(false);
+          }
+          function loaded() {
+            appliedAudio = audioOffset;
+            saveWatch({audio: appliedAudio});
+            cleanup();
+            if (position) video.currentTime = Math.min(position, video.duration);
+            syncStatus.textContent = 'Tonversatz angewendet.';
+            if (playing) startPlayback();
+          }
+          function failed() {
+            cleanup();
+            syncStatus.textContent = 'Die angepasste Tonspur konnte nicht geladen werden.';
+          }
+          video.addEventListener('loadedmetadata', loaded);
+          video.addEventListener('error', failed);
+          video.preload = 'metadata';
+          video.src = url;
+          video.load();
+        }
+        audioApply.onclick = function () {
+          if (audioBusy) return;
+          setAudioBusy(true);
+          syncStatus.textContent = 'Der Mac passt den Ton an …';
+          request('POST', '/audio-sync' + query, String(audioOffset), function (error, data) {
+            if (error) {
+              setAudioBusy(false);
+              syncStatus.textContent = error;
+              return;
+            }
+            assignAudio(data.url);
+          });
+        };
+        audioStatus.textContent = offsetText(audioOffset);
+        setAudioBusy(false);
+        ['earlier', 'later', 'reset'].forEach(function (action, index) {
+          var direction = [-1, 1, 0][index];
+          document.getElementById('subtitle-' + action).onclick = function () {
+            subtitleOffset = changeOffset(subtitleOffset, direction * 250);
+            subtitleStatus.textContent = offsetText(subtitleOffset);
+            updateCaptions();
+            saveWatch({subtitle: subtitleOffset});
+          };
+          document.getElementById('audio-' + action).onclick = function () {
+            audioOffset = changeOffset(audioOffset, direction * 100);
+            audioStatus.textContent = offsetText(audioOffset);
+            audioApply.disabled = appliedAudio === audioOffset;
+          };
+        });
+      }
+    }
+  </script>
+</body>
+</html>
